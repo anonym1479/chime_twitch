@@ -1,4 +1,5 @@
 import json
+import asyncio
 import unittest
 from types import SimpleNamespace
 
@@ -81,6 +82,9 @@ class FakeWebSocket:
         self.closed = False
 
     async def receive(self):
+        if not self.messages:
+            await asyncio.Event().wait()
+
         return self.messages.pop(0)
 
     async def close(self) -> None:
@@ -88,8 +92,8 @@ class FakeWebSocket:
 
 
 class FakeSession:
-    def __init__(self, websocket) -> None:
-        self.websocket = websocket
+    def __init__(self, websockets) -> None:
+        self.websockets = list(websockets)
         self.urls: list[str] = []
 
     async def ws_connect(
@@ -99,30 +103,54 @@ class FakeSession:
         autoping,
     ):
         self.urls.append(url)
-        return self.websocket
+
+        if not self.websockets:
+            raise RuntimeError(
+                "No fake WebSocket available."
+            )
+
+        return self.websockets.pop(0)
 
 
 class FakeSubscriptionClient:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.chat_calls: list[tuple[str, str]] = []
+        self.redemption_calls: list[tuple[str, str]] = []
 
     async def subscribe_to_chat(
         self,
         websocket_session_id,
         broadcaster_twitch_user_id,
     ):
-        self.calls.append(
-            (
-                websocket_session_id,
-                broadcaster_twitch_user_id,
-            )
+        call = (
+            websocket_session_id,
+            broadcaster_twitch_user_id,
         )
+        self.calls.append(call)
+        self.chat_calls.append(call)
 
         return SimpleNamespace(
             subscription_id="subscription-1",
             status="enabled",
         )
 
+    async def subscribe_to_redemptions(
+        self,
+        websocket_session_id,
+        broadcaster_twitch_user_id,
+    ):
+        call = (
+            websocket_session_id,
+            broadcaster_twitch_user_id,
+        )
+        self.calls.append(call)
+        self.redemption_calls.append(call)
+
+        return SimpleNamespace(
+            subscription_id="redemption-subscription-1",
+            status="enabled",
+        )
 
 class RecordingHandler:
     def __init__(
@@ -155,10 +183,19 @@ def create_service(
         handler = RecordingHandler()
 
     subscription_client = FakeSubscriptionClient()
+    redemption_subscription_client = subscription_client
+
+    redemption_websocket = FakeWebSocket(
+        [welcome_envelope()]
+    )
 
     service = EventSubWebSocketService(
-        session=FakeSession(websocket),
+        session=FakeSession([
+            redemption_websocket,
+            websocket,
+        ]),
         subscription_client=subscription_client,
+        redemption_subscription_client=redemption_subscription_client,
         broadcaster_twitch_user_ids=(
             "211164044",
         ),
@@ -196,13 +233,22 @@ class EventSubWebSocketTests(
         await service.run(stop_event)
 
         self.assertEqual(
-            subscription_client.calls,
-            [
-                (
-                    "session-1",
-                    "211164044",
-                )
-            ],
+            len(subscription_client.calls),
+            2,
+        )
+        self.assertEqual(
+            subscription_client.calls.count(
+                ("session-1", "211164044")
+            ),
+            2,
+        )
+        self.assertEqual(
+            subscription_client.chat_calls,
+            [("session-1", "211164044")],
+        )
+        self.assertEqual(
+            subscription_client.redemption_calls,
+            [("session-1", "211164044")],
         )
         self.assertEqual(len(handler.messages), 1)
         self.assertEqual(

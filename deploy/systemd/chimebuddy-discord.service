@@ -7,10 +7,10 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory=%h/bots/chimebuddy-v2
-EnvironmentFile=%h/bots/chimebuddy-v2/.env
+WorkingDirectory=%h/bots/chimebuddy
+EnvironmentFile=%h/bots/chimebuddy/.env
 Environment=PYTHONUNBUFFERED=1
-ExecStart=%h/bots/chimebuddy-v2/.venv/bin/chimebuddy-discord
+ExecStart=%h/bots/chimebuddy/.venv/bin/chimebuddy-discord
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
